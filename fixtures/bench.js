@@ -7,8 +7,8 @@ import { response } from '../protocol/wire.js';
 
 const source = fileURLToPath(new URL('native/instrument.c', import.meta.url));
 
-export function compileBench(directory) {
-  return [1, 2].map(profile => {
+export function compileBench(directory, profiles = [1, 2]) {
+  return profiles.map(profile => {
     const binary = join(directory, 'source-' + profile);
     execFileSync('clang', ['-O2', '-std=c17', '-Wall', '-Wextra', '-Werror',
       `-DPROFILE=${profile}`, source, '-o', binary], { timeout: 10000 });
@@ -94,4 +94,81 @@ export function payloadFor({ level, temperature, conductance }, variant = 1) {
     payload.writeUInt16BE(conductance * 2, 8);
   }
   return payload;
+}
+
+export function dialProbe(id, role, cost, level, temperature, drum = level) {
+  return {
+    id,
+    role,
+    cost,
+    settings: { level, temperature, conductance: 0 },
+    reference: { drum, temperature },
+  };
+}
+
+export const dialSeries = ['s-350', 's-355', 's-362', 's-365', 's-mid', 's-368',
+  's-374', 's-380', 's-386', 's-746', 's-752', 's-758'];
+
+export function rawDialPlan(options = {}) {
+  return {
+    schema: 1,
+    id: 'drum-handover',
+    payloadBytes: 12,
+    maxCost: 10,
+    minimum: { fit: 2, verify: 2 },
+    fields: [
+      { id: 'drum', unit: 'deg', cycle: { period: 360 }, candidates: [
+        candidate('g3-drum', 0, 'u16le'),
+        candidate('g3-drum-be', 0, 'u16be'),
+        candidate('g3-drum-tenths', 0, 'u16le', 1, 10),
+        candidate('g4-drum', 2, 'u16be', 1, 10),
+        candidate('g4-drum-le', 2, 'u16le', 1, 10),
+      ] },
+      { id: 'temperature', unit: 'degc', candidates: [
+        candidate('g3-temperature', 2, 'i16le', 1, 10),
+        candidate('g3-temperature-be', 2, 'i16be', 1, 10),
+        candidate('g4-temperature', 0, 'i16be', 1, 10),
+        candidate('g4-temperature-le', 0, 'i16le', 1, 10),
+      ] },
+    ],
+    probes: [
+      dialProbe('s-350', 'fit', 1, 350, -10),
+      dialProbe('s-355', 'fit', 1, 355, -9),
+      dialProbe('s-362', 'verify', 1, 362, -8),
+      dialProbe('s-365', 'verify', 1, 365, -7),
+      dialProbe('s-mid', 'offer', 1, 367, -6, null),
+      dialProbe('s-368', 'fit', 1, 368, -6),
+      dialProbe('s-374', 'fit', 1, 374, -5),
+      dialProbe('s-380', 'verify', 1, 380, -4),
+      dialProbe('s-386', 'verify', 1, 386, -3),
+      dialProbe('s-746', 'offer', 1, 746, -2),
+      dialProbe('s-752', 'fit', 1, 752, -1),
+      dialProbe('s-758', 'verify', 1, 758, 0),
+    ],
+    succession: { field: 'drum', series: dialSeries },
+    ...options,
+  };
+}
+
+export const makeDialPlan = options => validatePlan(rawDialPlan(options));
+
+export function dialPayloadFor({ level, temperature }, variant = 3) {
+  const payload = Buffer.alloc(12);
+  payload.set([0x13, 0x29], 4);
+  payload.set([0x2c, 0x09], 10);
+  const wrapped = ((level % 360) + 360) % 360;
+  if (variant === 3) {
+    payload.writeUInt16LE(wrapped, 0);
+    payload.writeInt16LE(temperature * 10, 2);
+  } else {
+    payload.writeInt16BE(temperature * 10, 0);
+    payload.writeUInt16BE(wrapped * 10, 2);
+  }
+  return payload;
+}
+
+export function dialSynthetic(plan, trialIds, variant = 3, alternatives = {}, identity = {}) {
+  const found = new Map(plan.probes.map(item => [item.id, item]));
+  const trials = trialIds.map(id => [id, alternatives[id] ?? dialPayloadFor(found.get(id).settings, variant)]);
+  return validateRecord(record(plan, trials, identity), plan);
 }

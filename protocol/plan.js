@@ -1,4 +1,4 @@
-import { bytesFromHex, check, fingerprint, index, label, list, readBounded, parse, shape, sortIds, unique } from './rules.js';
+import { bytesFromHex, check, fingerprint, index, label, list, readBounded, parse, shape, shapeWith, sortIds, unique } from './rules.js';
 import { CHANNELS, PAYLOAD_MAX, PAYLOAD_MIN } from './wire.js';
 import { checkReferenceIndependence } from './coverage.js';
 
@@ -31,8 +31,21 @@ function candidate(item, size) {
   return item;
 }
 
+function wrapAlignment(field, cycle) {
+  for (const item of field.candidates) {
+    const { width } = ENCODINGS[item.encoding];
+    const counts = BigInt(cycle.period) * BigInt(item.scaleDen);
+    check(counts % BigInt(item.scaleNum) === 0n, 'INVALID_PLAN',
+      `candidate ${item.id} cannot represent the ${field.id} wrap cleanly`);
+    check(counts / BigInt(item.scaleNum) <= 2n ** BigInt(width * 8), 'INVALID_PLAN',
+      `candidate ${item.id} cannot hold a full ${field.id} revolution`);
+    check(BigInt(item.bias) % BigInt(cycle.period) === 0n, 'INVALID_PLAN',
+      `candidate ${item.id} zero does not align with the ${field.id} scale`);
+  }
+}
+
 function inspectField(item, size) {
-  shape(item, ['id', 'unit', 'candidates'], 'field');
+  shapeWith(item, ['id', 'unit', 'candidates'], ['cycle'], 'field');
   label(item.id, 'field ID');
   label(item.unit, 'unit');
   const candidates = list(item.candidates, 1, CANDIDATE_LIMIT, `${item.id} candidates`)
@@ -40,7 +53,13 @@ function inspectField(item, size) {
   unique(candidates, value => value.id, `${item.id} candidate ID`);
   unique(candidates, ({ offset, encoding, scaleNum, scaleDen, bias }) =>
     [offset, encoding, scaleNum, scaleDen, bias].join('/'), `${item.id} candidate geometry`);
-  return { ...item, candidates };
+  const field = { ...item, candidates };
+  if (item.cycle !== undefined) {
+    shape(item.cycle, ['period'], `${item.id} cycle`);
+    index(item.cycle.period, 2, 1000000, `${item.id} cycle period`);
+    wrapAlignment(field, item.cycle);
+  }
+  return field;
 }
 
 function probe(item, fieldNames) {
@@ -61,7 +80,8 @@ function probe(item, fieldNames) {
 }
 
 export function validatePlan(document) {
-  shape(document, ['schema', 'id', 'payloadBytes', 'maxCost', 'fields', 'probes', 'minimum'], 'calibration plan');
+  shapeWith(document, ['schema', 'id', 'payloadBytes', 'maxCost', 'fields', 'probes', 'minimum'],
+    ['succession'], 'calibration plan');
   check(document.schema === 1, 'INVALID_PLAN', 'only plan schema 1 is supported');
   label(document.id, 'plan ID');
   index(document.payloadBytes, PAYLOAD_MIN, PAYLOAD_MAX, 'payload bytes');
@@ -77,6 +97,20 @@ export function validatePlan(document) {
     index(document.minimum[role], 1, 24, `minimum ${role}`);
   }
   checkReferenceIndependence(probes, fields, document.minimum);
+  if (document.succession !== undefined) {
+    shape(document.succession, ['field', 'series'], 'succession');
+    label(document.succession.field, 'succession field');
+    const field = fields.find(item => item.id === document.succession.field);
+    check(field, 'INVALID_PLAN', `succession field ${document.succession.field} is not declared`);
+    check(field.cycle, 'INVALID_PLAN', `succession field ${field.id} is not circular`);
+    const series = list(document.succession.series, 2, PROBE_LIMIT, 'succession series')
+      .map(id => label(id, 'series probe'));
+    check(new Set(series).size === series.length, 'INVALID_PLAN', 'duplicate series probe');
+    const planned = new Set(probes.map(item => item.id));
+    for (const id of series) {
+      check(planned.has(id), 'INVALID_PLAN', `series probe ${id} is not in the calibration plan`);
+    }
+  }
   return { ...document, fields, probes };
 }
 

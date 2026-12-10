@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { link, mkdir, open, readdir, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { CARD_LIMIT, certify, cardMaterials, verifyCard } from '../lab/cards.js';
+import { REVIEW_LIMIT, expectedReview, groupSuccession, reviewMaterials, verifyReview } from '../lab/review.js';
 import { validatePlan, planIdentity, PLAN_BYTES } from '../protocol/plan.js';
 import { combineRecords, validateRecord, RECORD_BYTES } from '../protocol/trials.js';
 import {
@@ -120,6 +121,10 @@ export class EvidenceArchive {
     return join(this.#directory, 'card');
   }
 
+  get #reviews() {
+    return join(this.#directory, 'review');
+  }
+
   async submit(plan, record) {
     const data = { schema: 1, plan, record: normalizedRecord(record) };
     auditBundle(data);
@@ -189,6 +194,46 @@ export class EvidenceArchive {
     const material = await verifiedRead(this.#cards, id, CARD_LIMIT, 'reading card');
     const { plan, record, materials } = await this.loadTogether(cardMaterials(material));
     return { plan, card: verifyCard(material, certify(plan, record, materials)) };
+  }
+
+  async review(ids) {
+    check(Array.isArray(ids) && ids.length > 0 && ids.length <= 32, 'ARGUMENTS',
+      'provide one to 32 captured evidence identities');
+    const materials = [...new Set(ids)].sort();
+    const inputs = [];
+    for (const id of materials) {
+      const { plan, record } = await this.load(id);
+      inputs.push({ id, plan, record });
+    }
+    const { plan, groups, materials: sorted } = groupSuccession(inputs);
+    const expected = expectedReview(plan, groups, sorted);
+    if (!expected.reviewed) return expected;
+    const data = json(expected.review);
+    check(data.length <= REVIEW_LIMIT, 'INPUT_LIMIT', 'review unexpectedly exceeds the storage limit');
+    const saved = sha(data);
+    const created = await writeObject(join(this.#reviews, saved + '.json'), data);
+    return { ...expected, saved, reused: !created };
+  }
+
+  async useReview(id) {
+    const material = await verifiedRead(this.#reviews, id, REVIEW_LIMIT, 'succession review');
+    reviewMaterials(material);
+    const inputs = [];
+    for (const source of material.materials) {
+      const { plan, record } = await this.load(source);
+      inputs.push({ id: source, plan, record });
+    }
+    const { plan, groups, materials } = groupSuccession(inputs);
+    return { plan, review: verifyReview(material, expectedReview(plan, groups, materials)) };
+  }
+
+  async storedKind(id) {
+    digest(id, 'export identity');
+    if (await checkedRead(join(this.#cards, id + '.json'), CARD_LIMIT, 'reading card')) return 'card';
+    if (await checkedRead(join(this.#reviews, id + '.json'), REVIEW_LIMIT, 'succession review')) {
+      return 'review';
+    }
+    return null;
   }
 
   async trial(id, trialName) {

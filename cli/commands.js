@@ -21,11 +21,12 @@ node cli/main.js --archive DIRECTORY suggest CAPTURE_DIGEST...
 node cli/main.js --archive DIRECTORY coverage CAPTURE_DIGEST...
 node cli/main.js --archive DIRECTORY explain FIELD CANDIDATE CAPTURE_DIGEST...
 node cli/main.js --archive DIRECTORY witness FIELD LEFT RIGHT CAPTURE_DIGEST...
+node cli/main.js --archive DIRECTORY review CAPTURE_DIGEST...
 node cli/main.js --archive DIRECTORY issue CAPTURE_DIGEST...
 node cli/main.js --archive DIRECTORY read CARD_DIGEST PAYLOAD_HEX
 node cli/main.js --archive DIRECTORY read-frame CARD_DIGEST BUILD_DIGEST FRAME_HEX
 node cli/main.js --archive DIRECTORY compare OLD_CARD_DIGEST NEW_CARD_DIGEST
-node cli/main.js --archive DIRECTORY export CARD_DIGEST
+node cli/main.js --archive DIRECTORY export CARD_OR_REVIEW_DIGEST
 node cli/main.js --archive DIRECTORY verify PACKAGE
 node cli/main.js --archive DIRECTORY import PACKAGE
 
@@ -84,8 +85,9 @@ async function witness(vault, [field, left, right, ...materials]) {
 }
 
 async function verifyPackage(vault, [path]) {
-  const { proof, card, sources } = verifyTransfer(await readTransfer(path));
-  return { proof, card: card.id, sourceCount: sources.length };
+  const result = verifyTransfer(await readTransfer(path));
+  const subject = result.card ? { card: result.card.id } : { review: result.review.id };
+  return { proof: result.proof, ...subject, sourceCount: result.sources.length };
 }
 
 async function importPackage(vault, [path]) {
@@ -117,6 +119,7 @@ const table = new Map([
   ['coverage', { min: 1, max: 32, execute: coverage }],
   ['explain', { min: 3, max: 34, execute: candidate }],
   ['witness', { min: 4, max: 35, execute: witness }],
+  ['review', { min: 1, max: 32, execute: (vault, args) => vault.review(args) }],
   ['issue', { min: 1, max: 32, execute: (vault, args) => vault.issue(args) }],
   ['read', { min: 2, max: 2, execute: reading }],
   ['read-frame', { min: 3, max: 3, execute: framedReading }],

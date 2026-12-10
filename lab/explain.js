@@ -5,7 +5,7 @@ import { usableReferenceGroups } from '../protocol/coverage.js';
 
 const MAX_SAMPLES_IN_REPORT = 32;
 
-function trialEvidence(trial, field, candidate) {
+function trialEvidence(trial, field, candidate, period) {
   const reference = trial.definition.reference[field];
   const measurement = interpreted(trial.payload, candidate);
   return {
@@ -14,7 +14,7 @@ function trialEvidence(trial, field, candidate) {
     reference,
     measurement,
     verdict: reference === null ? 'no-reference' :
-      agrees(measurement.raw, candidate, reference) ? 'agrees' : 'disagrees',
+      agrees(measurement.raw, candidate, reference, period) ? 'agrees' : 'disagrees',
     bytes: trial.payload.subarray(geometry(candidate).start, geometry(candidate).end).toString('hex'),
   };
 }
@@ -39,7 +39,8 @@ export function explainCandidate(plan, record, field, candidateId) {
   const result = analyze(plan, record);
   const domain = result.fields.find(item => item.id === field);
   const geometryConflicts = collisions(plan, result, field, candidate);
-  const observed = record.trials.map(trial => trialEvidence(trial, field, candidate));
+  const period = definition.cycle ? definition.cycle.period : null;
+  const observed = record.trials.map(trial => trialEvidence(trial, field, candidate, period));
   const fitting = observed.filter(evidence => evidence.role !== 'verify');
   const checks = observed.filter(evidence => evidence.role === 'verify');
   const fittingDisagreements = fitting.filter(evidence => evidence.verdict === 'disagrees');

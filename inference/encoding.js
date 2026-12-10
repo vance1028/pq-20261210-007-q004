@@ -25,8 +25,10 @@ export function numerator(raw, candidate) {
   return BigInt(raw) * BigInt(candidate.scaleNum) + BigInt(candidate.bias) * BigInt(candidate.scaleDen);
 }
 
-export function agrees(raw, candidate, reference) {
-  return numerator(raw, candidate) === BigInt(reference) * BigInt(candidate.scaleDen);
+export function agrees(raw, candidate, reference, period = null) {
+  const delta = numerator(raw, candidate) - BigInt(reference) * BigInt(candidate.scaleDen);
+  if (period === null) return delta === 0n;
+  return delta % (BigInt(period) * BigInt(candidate.scaleDen)) === 0n;
 }
 
 function gcd(a, b) {
@@ -42,9 +44,13 @@ export function interpreted(payload, candidate) {
   return { raw, numerator: (value / divisor).toString(), denominator: (denominator / divisor).toString() };
 }
 
-export function predict(reference, candidate) {
-  const scaled = (BigInt(reference) - BigInt(candidate.bias)) * BigInt(candidate.scaleDen);
+export function predict(reference, candidate, period = null) {
   const coef = BigInt(candidate.scaleNum);
+  let scaled = (BigInt(reference) - BigInt(candidate.bias)) * BigInt(candidate.scaleDen);
+  if (period !== null) {
+    const modulus = BigInt(period) * BigInt(candidate.scaleDen);
+    scaled = ((scaled % modulus) + modulus) % modulus;
+  }
   if (scaled % coef !== 0n) return null;
   const { width, endian, signed } = ENCODINGS[candidate.encoding];
   const [minimum, maximum] = rawBounds({ width, signed });
@@ -56,9 +62,9 @@ export function predict(reference, candidate) {
   return encoded;
 }
 
-export function findDisagreement(payload, field, candidate, reference) {
+export function findDisagreement(payload, field, candidate, reference, period = null) {
   if (reference === null) return null;
   const raw = rawValue(payload, candidate);
-  if (agrees(raw, candidate, reference)) return null;
+  if (agrees(raw, candidate, reference, period)) return null;
   return { field, candidate: candidate.id, expected: reference, actual: interpreted(payload, candidate) };
 }

@@ -51,10 +51,18 @@ static void encode(unsigned char *out, int32_t level, int32_t temp, int32_t cond
         le16(out, (uint16_t)level);
         be16(out + 2, (uint16_t)(temp * 10));
         le16(out + 6, (uint16_t)(cond + 100));
-    } else {
+    } else if (PROFILE == 2) {
         le16(out, (uint16_t)temp);
         be16(out + 4, (uint16_t)level);
         be16(out + 8, (uint16_t)(cond * 2));
+    } else if (PROFILE == 3) {
+        int32_t wrapped = ((level % 360) + 360) % 360;
+        le16(out, (uint16_t)wrapped);
+        le16(out + 2, (uint16_t)(temp * 10));
+    } else {
+        int32_t wrapped = ((level % 360) + 360) % 360;
+        be16(out, (uint16_t)(temp * 10));
+        be16(out + 2, (uint16_t)(wrapped * 10));
     }
 }
 

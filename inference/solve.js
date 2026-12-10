@@ -6,6 +6,7 @@ const LAYOUT_LIMIT = 512;
 const REJECTION_EXAMPLES = 3;
 
 function calibrate(field, trials) {
+  const period = field.cycle ? field.cycle.period : null;
   const fit = trials.filter(trial => trial.definition.role !== 'verify' &&
     trial.definition.reference[field.id] !== null);
   const rejected = [];
@@ -16,7 +17,7 @@ function calibrate(field, trials) {
     for (const trial of fit) {
       const reference = trial.definition.reference[field.id];
       const observed = rawValue(trial.payload, candidate);
-      if (!agrees(observed, candidate, reference)) {
+      if (!agrees(observed, candidate, reference, period)) {
         mismatches += 1;
         if (misses.length < REJECTION_EXAMPLES) {
           misses.push({ trial: trial.id, expected: reference, observed: interpreted(trial.payload, candidate) });
@@ -73,7 +74,7 @@ function enumerate(domains) {
   return { layouts, complete, visits, overlaps, peakDepth };
 }
 
-function verify(layout, trials) {
+function verify(layout, trials, periods) {
   const tests = trials.filter(trial => trial.definition.role === 'verify');
   const coverage = new Map(layout.map(member => [member.field, 0]));
   const mismatches = [];
@@ -82,7 +83,7 @@ function verify(layout, trials) {
       const value = trial.definition.reference[field];
       if (value === null) continue;
       coverage.set(field, coverage.get(field) + 1);
-      const issue = findDisagreement(trial.payload, field, candidate, value);
+      const issue = findDisagreement(trial.payload, field, candidate, value, periods.get(field));
       if (issue) mismatches.push({ trial: trial.id, ...issue });
     }
   }
@@ -90,9 +91,10 @@ function verify(layout, trials) {
 }
 
 export function analyze(plan, record) {
+  const periods = new Map(plan.fields.map(item => [item.id, item.cycle ? item.cycle.period : null]));
   const domains = plan.fields.map(item => calibrate(item, record.trials));
   const { layouts, complete, visits, overlaps, peakDepth } = enumerate(domains);
-  const validation = layouts.length === 1 && complete ? verify(layouts[0], record.trials) : null;
+  const validation = layouts.length === 1 && complete ? verify(layouts[0], record.trials, periods) : null;
   const includedProbes = record.trials.map(trial => ({ id: trial.id, role: trial.definition.role }));
   const shortages = domains.flatMap(item => {
     const needs = [];

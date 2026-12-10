@@ -5,12 +5,12 @@ import { settingsKey } from '../protocol/coverage.js';
 const PLANNING_BUDGET = 1200000;
 const TOP_PROBES = 8;
 
-function prediction(layout, probe, size) {
+function prediction(layout, probe, size, periods) {
   const bytes = new Int16Array(size).fill(-1);
   for (const { field, candidate } of layout) {
     const reference = probe.reference[field];
     if (reference === null) continue;
-    const expected = predict(reference, candidate);
+    const expected = predict(reference, candidate, periods.get(field));
     if (expected === null) return { representable: false, bytes };
     expected.forEach((byte, index) => { bytes[candidate.offset + index] = byte; });
   }
@@ -27,8 +27,8 @@ function incompatible(left, right) {
   return false;
 }
 
-function split(layouts, probe, size) {
-  const guesses = layouts.map(layout => prediction(layout, probe, size));
+function split(layouts, probe, size, periods) {
+  const guesses = layouts.map(layout => prediction(layout, probe, size, periods));
   const neighbors = guesses.map(item => Number(item.representable));
   let pairs = 0;
   let rejectedByReference = 0;
@@ -91,11 +91,12 @@ export function recommend(plan, result) {
   if (offers.length * pairs > PLANNING_BUDGET) {
     return { ...common, reason: 'planning-limited', probes: [], pairEvaluations: offers.length * pairs };
   }
+  const periods = new Map(plan.fields.map(item => [item.id, item.cycle ? item.cycle.period : null]));
   const choices = offers.map(probe => ({
     probe: probe.id,
     role: probe.role,
     cost: probe.cost,
-    ...split(result.layouts, probe, plan.payloadBytes),
+    ...split(result.layouts, probe, plan.payloadBytes, periods),
   })).filter(probe => probe.worstRemaining > 0 && probe.worstRemaining < result.layouts.length)
     .sort(compare).slice(0, TOP_PROBES);
   return { ...common, reason: choices.length ? 'distinguish-layouts' : 'no-affordable-discriminator', probes: choices };

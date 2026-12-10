@@ -14,12 +14,12 @@ function slice(payload, candidate) {
   return { start, end, hex: payload.subarray(start, end).toString('hex') };
 }
 
-function compareTrial(trial, field, a, b) {
+function compareTrial(trial, field, a, b, period) {
   const reference = trial.definition.reference[field];
   const left = interpreted(trial.payload, a);
   const right = interpreted(trial.payload, b);
-  const agreesA = reference === null ? null : agrees(rawValue(trial.payload, a), a, reference);
-  const agreesB = reference === null ? null : agrees(rawValue(trial.payload, b), b, reference);
+  const agreesA = reference === null ? null : agrees(rawValue(trial.payload, a), a, reference, period);
+  const agreesB = reference === null ? null : agrees(rawValue(trial.payload, b), b, reference, period);
   const classification = reference === null ? 'unreferenced' :
     agreesA && agreesB ? 'both-agree' : agreesA ? 'left-only' : agreesB ? 'right-only' : 'neither';
   return {
@@ -39,9 +39,11 @@ export function compareWitness(plan, record, field, first, second) {
   check(first !== second, 'ARGUMENTS', 'choose two different candidates');
   const [a, b] = candidatePair(plan, field, first, second);
   check(a && b, 'FIELD_NOT_FOUND', 'unknown field or candidate');
+  const definition = plan.fields.find(item => item.id === field);
+  const period = definition.cycle ? definition.cycle.period : null;
   const information = analyze(plan, record);
   const local = information.fields.find(item => item.id === field);
-  const rows = record.trials.map(trial => compareTrial(trial, field, a, b));
+  const rows = record.trials.map(trial => compareTrial(trial, field, a, b, period));
   const distinct = rows.filter(row => ['left-only', 'right-only'].includes(row.classification));
   return {
     identity: record.identity,
